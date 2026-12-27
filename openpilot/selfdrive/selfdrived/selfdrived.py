@@ -151,6 +151,35 @@ class SelfdriveD:
     elif self.CP.passive:
       self.events.add(EventName.dashcamMode, static=True)
 
+  def add_dm_events(self):
+    """Driver monitoring events. Alerts are ET.PERMANENT, so they also show in dashcam mode."""
+    dm = self.sm['driverMonitoringState']
+    # Block engaging until lockout times out or ignition reset
+    if dm.lockout and not self.dm_lockout_set:
+      self.params.put_bool("DriverTooDistracted", True)
+      self.dm_lockout_set = True
+    elif not dm.lockout and self.dm_lockout_set:
+      self.params.remove("DriverTooDistracted")
+      self.dm_lockout_set = False
+    # No entry conditions
+    if dm.lockout or dm.alwaysOnLockout:
+      self.events.add(EventName.tooDistracted)
+    # Alerts
+    if self.sm.updated['driverMonitoringState'] and dm.visionPolicyState.alwaysOnSleep.warning and \
+       dm.alertLevel == AlertLevel.none:
+      self.events.add(EventName.sleepWarning)
+    vision_dm = dm.activePolicy == MonitoringPolicy.vision
+    if dm.alertLevel == AlertLevel.one:
+      self.events.add(EventName.driverDistracted1 if vision_dm else EventName.driverUnresponsive1)
+    elif dm.alertLevel == AlertLevel.two:
+      self.events.add(EventName.driverDistracted2 if vision_dm else EventName.driverUnresponsive2)
+    elif dm.alertLevel == AlertLevel.three:
+      self.events.add(EventName.driverDistracted3 if vision_dm else EventName.driverUnresponsive3)
+    # Warn consistent DM uncertainty
+    if dm.visionPolicyState.uncertainOffroadAlertPercent >= 100 and not self.dm_uncertain_alerted:
+      set_offroad_alert("Offroad_DriverMonitoringUncertain", True)
+      self.dm_uncertain_alerted = True
+
   def update_events(self, CS):
     """Compute onroadEvents from carState"""
 
@@ -205,8 +234,10 @@ class SelfdriveD:
       paired = prime_type is not None and int(prime_type) >= 0
       self.events.add(EventName.userBookmark if paired else EventName.userBookmarkNotPaired)
 
-    # Don't add any more events while in dashcam mode
+    # Dashcam mode adds no more events, except driver monitoring alerts
     if self.CP.passive:
+      if not self.CP.notCar:
+        self.add_dm_events()
       return
 
     # Block resume if cruise never previously enabled
@@ -216,31 +247,7 @@ class SelfdriveD:
 
     # Handle DM
     if not self.CP.notCar:
-      # Block engaging until lockout times out or ignition reset
-      if self.sm['driverMonitoringState'].lockout and not self.dm_lockout_set:
-        self.params.put_bool("DriverTooDistracted", True)
-        self.dm_lockout_set = True
-      elif not self.sm['driverMonitoringState'].lockout and self.dm_lockout_set:
-        self.params.remove("DriverTooDistracted")
-        self.dm_lockout_set = False
-      # No entry conditions
-      if self.sm['driverMonitoringState'].lockout or self.sm['driverMonitoringState'].alwaysOnLockout:
-        self.events.add(EventName.tooDistracted)
-      # Alerts
-      if self.sm.updated['driverMonitoringState'] and self.sm['driverMonitoringState'].visionPolicyState.alwaysOnSleep.warning and \
-         self.sm['driverMonitoringState'].alertLevel == AlertLevel.none:
-        self.events.add(EventName.sleepWarning)
-      vision_dm = self.sm['driverMonitoringState'].activePolicy == MonitoringPolicy.vision
-      if self.sm['driverMonitoringState'].alertLevel == AlertLevel.one:
-        self.events.add(EventName.driverDistracted1 if vision_dm else EventName.driverUnresponsive1)
-      elif self.sm['driverMonitoringState'].alertLevel == AlertLevel.two:
-        self.events.add(EventName.driverDistracted2 if vision_dm else EventName.driverUnresponsive2)
-      elif self.sm['driverMonitoringState'].alertLevel == AlertLevel.three:
-        self.events.add(EventName.driverDistracted3 if vision_dm else EventName.driverUnresponsive3)
-      # Warn consistent DM uncertainty
-      if self.sm['driverMonitoringState'].visionPolicyState.uncertainOffroadAlertPercent >= 100 and not self.dm_uncertain_alerted:
-        set_offroad_alert("Offroad_DriverMonitoringUncertain", True)
-        self.dm_uncertain_alerted = True
+      self.add_dm_events()
 
     # Add car events, ignore if CAN isn't valid
     if CS.canValid:
