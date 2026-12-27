@@ -16,10 +16,14 @@ from opendbc.car.structs import car
 import openpilot.cereal.messaging as messaging
 from openpilot.common.hardware import HARDWARE
 from openpilot.common.constants import CV
+from openpilot.common.gps import get_gps_location_service
 from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process
 from openpilot.common.transformations.orientation import rot_from_euler, euler_from_rot
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.monitoring.dashcam import is_dashcam, gps_speed
+
+CALIB_SERVICES = ['cameraOdometry', 'carState']
 
 MIN_SPEED_FILTER = 15 * CV.MPH_TO_MS
 MAX_VEL_ANGLE_STD = np.radians(0.25)
@@ -269,10 +273,14 @@ def main() -> NoReturn:
   config_realtime_process([0, 1, 2, 3], 5)
 
   pm = messaging.PubMaster(['extrinsicsCalibration'])
-  sm = messaging.SubMaster(['cameraOdometry', 'carState'], poll='cameraOdometry')
-
   params_reader = Params()
   CP = messaging.log_from_bytes(params_reader.get("CarParams", block=True), car.CarParams)
+
+  # an unrecognized car has no speed in carState, so dashcam mode calibrates on GPS speed
+  dashcam = is_dashcam(CP)
+  gps_service = get_gps_location_service(params_reader)
+  sm = messaging.SubMaster(CALIB_SERVICES + [gps_service], poll='cameraOdometry',
+                           ignore_alive=[gps_service], ignore_avg_freq=[gps_service], ignore_valid=[gps_service])
 
   last_carparams_data = params_reader.get("CarParamsPrevRoute")
   if last_carparams_data is not None:
@@ -288,7 +296,7 @@ def main() -> NoReturn:
     sm.update(timeout)
 
     if sm.updated['cameraOdometry']:
-      calibrator.handle_v_ego(sm['carState'].vEgo)
+      calibrator.handle_v_ego((gps_speed(sm, gps_service) or 0.) if dashcam else sm['carState'].vEgo)
       new_rpy = calibrator.handle_cam_odom(sm['cameraOdometry'].trans,
                                            sm['cameraOdometry'].rot,
                                            sm['cameraOdometry'].wideFromDeviceEuler,
@@ -301,7 +309,7 @@ def main() -> NoReturn:
 
     # 4Hz driven by cameraOdometry
     if sm.frame % 5 == 0:
-      calibrator.send_data(pm, sm.all_checks())
+      calibrator.send_data(pm, sm.all_checks(CALIB_SERVICES))
 
 
 if __name__ == "__main__":
