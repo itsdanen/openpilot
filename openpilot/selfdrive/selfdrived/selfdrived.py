@@ -180,6 +180,12 @@ class SelfdriveD:
       set_offroad_alert("Offroad_DriverMonitoringUncertain", True)
       self.dm_uncertain_alerted = True
 
+  def add_ldw_events(self, data_ok: bool):
+    """Lane departure warning. The alert is ET.PERMANENT, so it also shows in dashcam mode."""
+    if self.is_ldw_enabled and data_ok:
+      if self.sm['driverAssistance'].leftLaneDeparture or self.sm['driverAssistance'].rightLaneDeparture:
+        self.events.add(EventName.ldw)
+
   def update_events(self, CS):
     """Compute onroadEvents from carState"""
 
@@ -238,6 +244,10 @@ class SelfdriveD:
     if self.CP.passive:
       if not self.CP.notCar:
         self.add_dm_events()
+        # plannerd's inputs include control services that may not be valid without a car,
+        # so dashcam mode asks for fresh data, a valid model and a finished calibration instead
+        calibrated = self.sm['extrinsicsCalibration'].calStatus == log.ExtrinsicsCalibration.Status.calibrated
+        self.add_ldw_events(self.sm.alive['driverAssistance'] and self.sm.valid['modelV2'] and calibrated)
       return
 
     # Block resume if cruise never previously enabled
@@ -303,9 +313,7 @@ class SelfdriveD:
         self.events.add(EventName.calibrationInvalid)
 
     # Lane departure warning
-    if self.is_ldw_enabled and self.sm.valid['driverAssistance']:
-      if self.sm['driverAssistance'].leftLaneDeparture or self.sm['driverAssistance'].rightLaneDeparture:
-        self.events.add(EventName.ldw)
+    self.add_ldw_events(self.sm.valid['driverAssistance'])
 
     # ******************************************************************************************
     #  NOTE: To fork maintainers.

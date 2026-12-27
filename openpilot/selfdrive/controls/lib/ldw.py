@@ -13,12 +13,14 @@ class LaneDepartureWarning:
     self.right = False
     self.last_blinker_frame = 0
 
-  def update(self, frame, modelV2, CS, CC):
+  def update(self, frame, modelV2, CS, CC, v_ego=None):
+    # v_ego overrides the car's speed, for dashcam mode where carState has none
+    v_ego = CS.vEgo if v_ego is None else v_ego
     if CS.leftBlinker or CS.rightBlinker:
       self.last_blinker_frame = frame
 
     recent_blinker = (frame - self.last_blinker_frame) * DT_MDL < 5.0  # 5s blinker cooldown
-    ldw_allowed = CS.vEgo > LDW_MIN_SPEED and not recent_blinker and not CC.latActive
+    ldw_allowed = v_ego > LDW_MIN_SPEED and not recent_blinker and not CC.latActive
 
     desire_prediction = modelV2.meta.desirePrediction
     if len(desire_prediction) and ldw_allowed:
