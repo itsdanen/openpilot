@@ -496,7 +496,7 @@ class DriverMonitoring:
     dm.wheeltouchPolicyState.driverInteracting = self.driver_interacting
     return dat
 
-  def run_step(self, sm, demo=False):
+  def run_step(self, sm, demo=False, dashcam=False, gps_speed=None):
     if demo:
       car_speed = 30
       enabled = True
@@ -506,6 +506,16 @@ class DriverMonitoring:
       brake_disengage_prob = 1.0
       steering_angle_deg = 0.0
       rpyCalib = [0., 0., 0.]
+    elif dashcam:
+      # no car interface: speed from GPS, and no fix pauses monitoring like park does
+      car_speed = gps_speed if gps_speed is not None else 0.
+      enabled = False
+      wrong_gear = gps_speed is None
+      lowspeed = car_speed < self.settings._ALERT_MIN_SPEED
+      driver_engaged = False
+      brake_disengage_prob = sm['modelV2'].meta.disengagePredictions.brakeDisengageProbs[0]
+      steering_angle_deg = 0.0
+      rpyCalib = sm['extrinsicsCalibration'].rpyCalib
     else:
       car_speed = sm['carState'].vEgo
       enabled = sm['selfdriveState'].enabled
