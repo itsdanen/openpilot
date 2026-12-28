@@ -16,6 +16,9 @@ from openpilot.common.swaglog import cloudlog
 
 
 UNREGISTERED_DONGLE_ID = "UnregisteredDevice"
+# A dashcam often has a phone hotspot as its only network, and none while it boots.
+# Registration gets this long, then the boot goes on and the next boot tries again.
+REGISTER_WAIT = 20.  # s
 
 def is_registered_device() -> bool:
   dongle = Params().get("DongleId")
@@ -51,23 +54,20 @@ def register(show_spinner=False) -> str | None:
       spinner = Spinner()
       spinner.update("registering device")
 
-    # Block until we get the imei
+    # Wait for the imei, but not forever
     serial = HARDWARE.get_serial()
-    start_time = time.monotonic()
+    deadline = time.monotonic() + REGISTER_WAIT
     imei: str | None = None
-    while imei is None:
+    while imei is None and time.monotonic() < deadline:
       try:
         imei = HARDWARE.get_imei()
       except Exception:
         cloudlog.exception("Error getting imei, trying again...")
         time.sleep(1)
 
-      if time.monotonic() - start_time > 60 and show_spinner:
-        spinner.update(f"registering device - serial: {serial}, IMEI: {imei}")
-
     backoff = 0
-    start_time = time.monotonic()
-    while True:
+    gave_up = imei is None
+    while not gave_up:
       try:
         register_token = jwt.encode({'register': True, 'exp': datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=1)},
                                     cast(str, private_key), algorithm=jwt_algo)
@@ -88,13 +88,17 @@ def register(show_spinner=False) -> str | None:
       except Exception:
         cloudlog.exception("failed to authenticate")
         backoff = min(backoff + 1, 15)
-        time.sleep(backoff)
-
-      if time.monotonic() - start_time > 60 and show_spinner:
-        spinner.update(f"registering device - serial: {serial}, IMEI: {imei}")
+        gave_up = time.monotonic() + backoff >= deadline
+        if not gave_up:
+          time.sleep(backoff)
 
     if show_spinner:
       spinner.close()
+
+    if gave_up:
+      # not saved: without a stored id the next boot registers again, and this one runs without comma connect
+      cloudlog.warning(f"no registration within {REGISTER_WAIT:.0f} s (serial {serial}), going on without it")
+      return UNREGISTERED_DONGLE_ID
 
   if dongle_id:
     params.put("DongleId", dongle_id, block=True)
